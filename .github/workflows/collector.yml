@@ -1,0 +1,41 @@
+name: collector
+# Saves a Hyperliquid market snapshot about every 5 minutes (GitHub may delay runs) to the "data" branch.
+# Each snapshot is a public, timestamped commit, so past data cannot be changed without it showing.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: collector
+  cancel-in-progress: false
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect
+        run: node app/collector/undertow-collector.mjs --once --listen=240
+        env:
+          UNDERTOW_OUT: data
+          UNDERTOW_WALLETS: data/wallets.json
+          UNDERTOW_MIN_OI: '1000000'
+      - name: Commit
+        run: |
+          cd data
+          git config user.name "undertow-collector"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "snapshot $(date -u +%Y-%m-%dT%H:%MZ)" || exit 0
+          for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 5; done
