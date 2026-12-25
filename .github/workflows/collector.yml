@@ -1,9 +1,10 @@
 name: collector
-# Saves a Hyperliquid market snapshot about every 5 minutes (GitHub may delay runs) to the "data" branch.
-# Each snapshot is a public, timestamped commit, so past data cannot be changed without it showing.
+# Saves a Hyperliquid market snapshot every ~5 minutes to the "data" branch.
+# GitHub starts scheduled jobs late and rarely on small repos, so each job keeps collecting for almost 6 hours;
+# the next scheduled start takes over. Each snapshot is a public, timestamped commit.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,7 +14,7 @@ concurrency:
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,17 +26,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Collect
-        run: node app/collector/undertow-collector.mjs --once --listen=240
+      - name: Collect every 5 minutes for about 5h45m
         env:
           UNDERTOW_OUT: data
           UNDERTOW_WALLETS: data/wallets.json
           UNDERTOW_MIN_OI: '1000000'
-      - name: Commit
         run: |
-          cd data
-          git config user.name "undertow-collector"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "snapshot $(date -u +%Y-%m-%dT%H:%MZ)" || exit 0
-          for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 5; done
+          git -C data config user.name "undertow-collector"
+          git -C data config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          end=$((SECONDS + 20700))
+          while [ $SECONDS -lt $end ]; do
+            start=$SECONDS
+            node app/collector/undertow-collector.mjs --once --listen=240 || echo "snapshot failed, trying again next round"
+            git -C data add -A
+            if git -C data commit -q -m "snapshot $(date -u +%Y-%m-%dT%H:%MZ)"; then
+              for i in 1 2 3; do git -C data pull -q --rebase && git -C data push -q && break; sleep 5; done
+            fi
+            left=$((300 - (SECONDS - start)))
+            if [ $left -gt 0 ]; then sleep $left; fi
+          done
